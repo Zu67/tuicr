@@ -166,10 +166,10 @@ considers files that pass the active filters.
 | Key | Action |
 |-----|--------|
 | `Tab` / `Shift-Tab` | Cycle focus forward / backward between file list, comment navigator, diff, and commit selector |
-| `<leader>h` | Move focus one panel left (side-by-side: new side → old side → file list; mirrored when `file_list_position = "right"`) |
-| `<leader>l` | Move focus one panel right (side-by-side: file list → diff → old side → new side; mirrored when `file_list_position = "right"`) |
-| `<leader>k` | Move focus up (comments to files, or diff/files to commit selector when visible) |
-| `<leader>j` | Move focus down (files to comments when visible, otherwise diff) |
+| `<leader>h` | Move focus one panel left (side-by-side: new side → old side → file list; mirrored when `file_list_position = "right"`; stays in the diff when the list is `"top"`) |
+| `<leader>l` | Move focus one panel right (side-by-side: file list → diff → old side → new side; mirrored when `file_list_position = "right"`; stays in the diff when the list is `"top"`) |
+| `<leader>k` | Move focus up (comments to files, or diff/files to commit selector when visible; with `file_list_position = "top"`: diff → comments → files → commit selector) |
+| `<leader>j` | Move focus down (files to comments when visible, otherwise diff; with `file_list_position = "top"`: commit selector → files → comments → diff) |
 | `<leader>e` | Toggle file list visibility |
 | `<leader>f` | Toggle single-file view (also `:focus` / `:f`) |
 | `<leader>s` | Toggle commit selector visibility (also `:set commits!`) |
@@ -178,7 +178,7 @@ considers files that pass the active filters.
 
 ## Comment navigator
 
-Shown below the file tree when local comments or visible remote PR threads exist.
+Shown below the file tree when local comments or visible remote PR threads exist. With `file_list_position = "top"` it still sits under the tree, now spanning the full width above the diff.
 The title shows the selected comment's position and the total (`Comments · 17/38`).
 
 | Key | Action |

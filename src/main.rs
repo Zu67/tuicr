@@ -25,6 +25,13 @@ mod skill;
 /// Hide the file list by default on narrow terminals.
 const MIN_WIDTH_FOR_FILE_LIST: u16 = 100;
 
+/// `left` and `right` hide the file list below [`MIN_WIDTH_FOR_FILE_LIST`];
+/// `top` does not, because the list sits above the diff and does not steal
+/// columns.
+fn should_hide_file_list_on_narrow_startup(position: app::FileListPosition, width: u16) -> bool {
+    width < MIN_WIDTH_FOR_FILE_LIST && position.hides_file_list_when_narrow()
+}
+
 /// Upper bound on events consumed between two repaints. High enough that a whole
 /// trackpad gesture collapses into one frame, low enough that held-key
 /// auto-repeat still shows progress instead of sitting on a stale frame.
@@ -438,9 +445,7 @@ fn main() -> anyhow::Result<()> {
         app.forge_backend_options = forge_backend_options;
         app.initial_comments_visibility = pr_comments_visibility;
         app.set_compact_folders(cfg.compact_folders.unwrap_or(false));
-        if cfg.file_list_position.as_deref() == Some("right") {
-            app.file_list_position = app::FileListPosition::Right;
-        }
+        app.apply_file_list_position_config(cfg.file_list_position.as_deref());
         if cfg.show_file_list == Some(false) {
             app.show_file_list = false;
             app.focused_panel = FocusedPanel::Diff;
@@ -515,9 +520,10 @@ fn main() -> anyhow::Result<()> {
         }
     }
 
-    // On narrow terminals, start with only the diff panel visible.
+    // On narrow terminals, start with only the diff panel visible. `top`
+    // keeps the list: it sits above the diff and does not steal columns.
     if let Ok((width, _)) = crossterm::terminal::size()
-        && width < MIN_WIDTH_FOR_FILE_LIST
+        && should_hide_file_list_on_narrow_startup(app.file_list_position, width)
     {
         app.show_file_list = false;
         app.focused_panel = FocusedPanel::Diff;
@@ -738,6 +744,31 @@ fn run_editor_from_tui<W: Write>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_hides_a_side_file_list_only_below_the_width_floor() {
+        for position in [app::FileListPosition::Left, app::FileListPosition::Right] {
+            assert!(should_hide_file_list_on_narrow_startup(position, 99));
+            assert!(!should_hide_file_list_on_narrow_startup(position, 100));
+            assert!(!should_hide_file_list_on_narrow_startup(position, 101));
+        }
+    }
+
+    #[test]
+    fn startup_keeps_a_top_file_list_on_a_narrow_terminal() {
+        assert!(!should_hide_file_list_on_narrow_startup(
+            app::FileListPosition::Top,
+            1
+        ));
+        assert!(!should_hide_file_list_on_narrow_startup(
+            app::FileListPosition::Top,
+            99
+        ));
+        assert!(!should_hide_file_list_on_narrow_startup(
+            app::FileListPosition::Top,
+            100
+        ));
+    }
 
     #[test]
     fn startup_warning_prefers_syntax_theme_fallback() {

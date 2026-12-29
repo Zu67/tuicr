@@ -1111,14 +1111,36 @@ pub enum DiffViewMode {
     SideBySide,
 }
 
-/// Which side of the diff the sidebar (file tree + comment navigator) sits on.
-/// Set from the `file_list_position` config key; `<leader>h` / `<leader>l`
-/// follow it so `h` always moves focus toward the left-hand pane.
+/// Where the file tree (and comment navigator) sit relative to the diff.
+/// Set from the `file_list_position` config key. `<leader>h` / `<leader>l`
+/// walk toward the pane on that side when the list is `Left` or `Right`;
+/// `Top` stacks the list above the diff, so those keys stay inside the
+/// diff and `<leader>k` / `<leader>j` walk the stack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FileListPosition {
     #[default]
     Left,
     Right,
+    Top,
+}
+
+impl FileListPosition {
+    /// Parse a `file_list_position` config value.
+    pub fn from_config(value: &str) -> Option<Self> {
+        match value {
+            "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            "top" => Some(Self::Top),
+            _ => None,
+        }
+    }
+
+    /// `left` and `right` hide the file list on terminals narrower than 100
+    /// columns; `top` keeps it, because the list sits above the diff and
+    /// does not steal columns.
+    pub fn hides_file_list_when_narrow(self) -> bool {
+        !matches!(self, Self::Top)
+    }
 }
 
 /// Where wrapped unified diff rows continue: `Flow` wraps the whole row from

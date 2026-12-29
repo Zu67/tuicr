@@ -195,6 +195,13 @@ pub(super) fn file_list_desired_width(app: &App, lines: &[Line]) -> u16 {
     u16::try_from(rows.max(title).max(footer) + 2).unwrap_or(u16::MAX)
 }
 
+/// Rows the file list needs for its tree (borders included). The title and
+/// filter line live on the borders, so they add no extra height. The layout
+/// caps this at a share of the content height.
+pub(super) fn file_list_desired_height(lines: &[Line]) -> u16 {
+    u16::try_from(lines.len().saturating_add(2)).unwrap_or(u16::MAX)
+}
+
 fn file_list_title(app: &App) -> String {
     let (reviewed, total) = app.review_progress();
     let mut title = format!(" Files \u{00b7} {reviewed}/{total} ");

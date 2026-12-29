@@ -94,6 +94,14 @@ impl App {
         self.rebuild_annotations();
     }
 
+    /// Apply the `file_list_position` config key. Unknown or omitted values
+    /// leave the current position unchanged (the default is `Left`).
+    pub fn apply_file_list_position_config(&mut self, value: Option<&str>) {
+        if let Some(position) = value.and_then(FileListPosition::from_config) {
+            self.file_list_position = position;
+        }
+    }
+
     pub fn toggle_file_list(&mut self) {
         self.show_file_list = !self.show_file_list;
         if !self.show_file_list

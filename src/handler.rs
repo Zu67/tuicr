@@ -553,6 +553,8 @@ pub fn handle_mouse_event(app: &mut App, event: MouseEvent) {
             // border) so clicks on dead space still move focus.
             if app.file_list_area.is_some_and(|r| r.contains(pos)) {
                 app.focused_panel = FocusedPanel::FileList;
+            } else if app.comment_navigator_area.is_some_and(|r| r.contains(pos)) {
+                app.focused_panel = FocusedPanel::Comments;
             } else if app.diff_area.is_some_and(|r| r.contains(pos)) {
                 app.focused_panel = FocusedPanel::Diff;
             }

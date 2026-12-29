@@ -9,7 +9,9 @@ use unicode_width::UnicodeWidthStr;
 use crate::app::{App, CommentNavigatorItem, ConfirmAction, FileListPosition, InputMode};
 use crate::ui::comment_navigator::{render_comment_navigator, widest_navigator_title};
 use crate::ui::diff_view::render_diff_view;
-use crate::ui::file_list::{file_list_desired_width, file_tree_lines, render_file_list};
+use crate::ui::file_list::{
+    file_list_desired_height, file_list_desired_width, file_tree_lines, render_file_list,
+};
 use crate::ui::inline_commit_selector::render_inline_commit_selector;
 use crate::ui::selector::render_commit_select;
 use crate::ui::{
@@ -19,6 +21,10 @@ use crate::ui::{
 
 const FILE_LIST_MIN_HEIGHT: u16 = 4;
 const SIDEBAR_MAX_PERCENT: u16 = 20;
+/// Share of the content height the top file list may occupy. Larger than
+/// [`SIDEBAR_MAX_PERCENT`] because height is the plentiful resource in a
+/// stacked layout, while still leaving the majority of the pane for the diff.
+const FILE_LIST_MAX_PERCENT: u16 = 40;
 const COMMENT_NAVIGATOR_MIN_HEIGHT: u16 = 4;
 const COMMENT_NAVIGATOR_MAX_HEIGHT: u16 = 12;
 
@@ -168,57 +174,100 @@ fn render_main_content(frame: &mut Frame, app: &mut App, area: Rect) {
         let visible_items = app.build_visible_items();
         let tree_lines = file_tree_lines(app, &visible_items);
         let comment_items = app.build_comment_navigator_items();
-        let sidebar = Constraint::Length(sidebar_width(
-            app,
-            &tree_lines,
-            &comment_items,
-            content_area.width,
-        ));
-        let (sidebar_area, diff_area) = match app.file_list_position {
-            FileListPosition::Left => {
-                let chunks = Layout::default()
-                    .direction(Direction::Horizontal)
-                    .constraints([sidebar, DIFF])
-                    .split(content_area);
-                (chunks[0], chunks[1])
-            }
-            FileListPosition::Right => {
-                let chunks = Layout::default()
-                    .direction(Direction::Horizontal)
-                    .constraints([DIFF, sidebar])
-                    .split(content_area);
-                (chunks[1], chunks[0])
-            }
-        };
+        match app.file_list_position {
+            FileListPosition::Left | FileListPosition::Right => {
+                let sidebar = Constraint::Length(sidebar_width(
+                    app,
+                    &tree_lines,
+                    &comment_items,
+                    content_area.width,
+                ));
+                let (sidebar_area, diff_area) = if app.file_list_position == FileListPosition::Right
+                {
+                    let chunks = Layout::default()
+                        .direction(Direction::Horizontal)
+                        .constraints([DIFF, sidebar])
+                        .split(content_area);
+                    (chunks[1], chunks[0])
+                } else {
+                    let chunks = Layout::default()
+                        .direction(Direction::Horizontal)
+                        .constraints([sidebar, DIFF])
+                        .split(content_area);
+                    (chunks[0], chunks[1])
+                };
 
-        if !comment_items.is_empty()
-            && sidebar_area.height >= FILE_LIST_MIN_HEIGHT + COMMENT_NAVIGATOR_MIN_HEIGHT
-        {
-            let available_comment_height = sidebar_area.height.saturating_sub(FILE_LIST_MIN_HEIGHT);
-            let max_comment_height = COMMENT_NAVIGATOR_MAX_HEIGHT.min(available_comment_height);
-            let desired_comment_height = comment_items.len() as u16 + 2;
-            let comment_height = desired_comment_height
-                .min(max_comment_height)
-                .max(COMMENT_NAVIGATOR_MIN_HEIGHT);
-            let sidebar_chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Min(FILE_LIST_MIN_HEIGHT),
-                    Constraint::Length(comment_height),
-                ])
-                .split(sidebar_area);
+                if !comment_items.is_empty()
+                    && sidebar_area.height >= FILE_LIST_MIN_HEIGHT + COMMENT_NAVIGATOR_MIN_HEIGHT
+                {
+                    let available_comment_height =
+                        sidebar_area.height.saturating_sub(FILE_LIST_MIN_HEIGHT);
+                    let max_comment_height =
+                        COMMENT_NAVIGATOR_MAX_HEIGHT.min(available_comment_height);
+                    let desired_comment_height = comment_items.len() as u16 + 2;
+                    let comment_height = desired_comment_height
+                        .min(max_comment_height)
+                        .max(COMMENT_NAVIGATOR_MIN_HEIGHT);
+                    let sidebar_chunks = Layout::default()
+                        .direction(Direction::Vertical)
+                        .constraints([
+                            Constraint::Min(FILE_LIST_MIN_HEIGHT),
+                            Constraint::Length(comment_height),
+                        ])
+                        .split(sidebar_area);
 
-            app.file_list_area = Some(sidebar_chunks[0]);
-            app.comment_navigator_area = Some(sidebar_chunks[1]);
-            render_file_list(frame, app, sidebar_chunks[0], &visible_items, tree_lines);
-            render_comment_navigator(frame, app, sidebar_chunks[1], &comment_items);
-        } else {
-            app.file_list_area = Some(sidebar_area);
-            app.comment_navigator_area = None;
-            app.comment_navigator_inner_area = None;
-            render_file_list(frame, app, sidebar_area, &visible_items, tree_lines);
+                    app.file_list_area = Some(sidebar_chunks[0]);
+                    app.comment_navigator_area = Some(sidebar_chunks[1]);
+                    render_file_list(frame, app, sidebar_chunks[0], &visible_items, tree_lines);
+                    render_comment_navigator(frame, app, sidebar_chunks[1], &comment_items);
+                } else {
+                    app.file_list_area = Some(sidebar_area);
+                    app.comment_navigator_area = None;
+                    app.comment_navigator_inner_area = None;
+                    render_file_list(frame, app, sidebar_area, &visible_items, tree_lines);
+                }
+                render_content_view(frame, app, diff_area);
+            }
+            FileListPosition::Top => {
+                let list_height = file_list_height(&tree_lines, content_area.height);
+                let remaining = content_area.height.saturating_sub(list_height);
+                let show_comments =
+                    !comment_items.is_empty() && remaining >= COMMENT_NAVIGATOR_MIN_HEIGHT;
+                let (list_area, comment_area, diff_area) = if show_comments {
+                    let desired_comment_height = comment_items.len() as u16 + 2;
+                    let comment_height = desired_comment_height
+                        .min(COMMENT_NAVIGATOR_MAX_HEIGHT)
+                        .min(remaining)
+                        .max(COMMENT_NAVIGATOR_MIN_HEIGHT);
+                    let chunks = Layout::default()
+                        .direction(Direction::Vertical)
+                        .constraints([
+                            Constraint::Length(list_height),
+                            Constraint::Length(comment_height),
+                            DIFF,
+                        ])
+                        .split(content_area);
+                    (chunks[0], Some(chunks[1]), chunks[2])
+                } else {
+                    let chunks = Layout::default()
+                        .direction(Direction::Vertical)
+                        .constraints([Constraint::Length(list_height), DIFF])
+                        .split(content_area);
+                    (chunks[0], None, chunks[1])
+                };
+
+                app.file_list_area = Some(list_area);
+                render_file_list(frame, app, list_area, &visible_items, tree_lines);
+                if let Some(comment_area) = comment_area {
+                    app.comment_navigator_area = Some(comment_area);
+                    render_comment_navigator(frame, app, comment_area, &comment_items);
+                } else {
+                    app.comment_navigator_area = None;
+                    app.comment_navigator_inner_area = None;
+                }
+                render_content_view(frame, app, diff_area);
+            }
         }
-        render_content_view(frame, app, diff_area);
     } else {
         app.file_list_area = None;
         app.file_list_inner_area = None;
@@ -244,6 +293,15 @@ fn sidebar_width(
     }
     let cap = u32::from(content_width) * u32::from(SIDEBAR_MAX_PERCENT) / 100;
     desired.min(cap as u16)
+}
+
+/// Height of the top file list: what the tree needs, capped at
+/// `FILE_LIST_MAX_PERCENT` of the content height, and never taller than
+/// the content area itself (a 0-row terminal must not panic).
+fn file_list_height(tree_lines: &[Line], content_height: u16) -> u16 {
+    let desired = file_list_desired_height(tree_lines);
+    let cap = u32::from(content_height) * u32::from(FILE_LIST_MAX_PERCENT) / 100;
+    desired.min(cap as u16).min(content_height)
 }
 
 fn render_content_view(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -276,10 +334,13 @@ pub(crate) fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect 
 #[cfg(test)]
 mod tests {
     //! Layout checks for `file_list_position`: the sidebar renders on the
-    //! configured side, and mouse hit-testing follows it.
+    //! configured side (or above the diff when `top`), and mouse hit-testing
+    //! follows it.
     use crate::app::{App, DiffSource, DiffViewMode, FileListPosition, FocusedPanel, InputMode};
     use crate::handler::handle_mouse_event;
-    use crate::model::{DiffFile, DiffLine, FileStatus, ReviewSession, SessionDiffSource};
+    use crate::model::{
+        Comment, CommentType, DiffFile, DiffLine, FileStatus, ReviewSession, SessionDiffSource,
+    };
     use crate::vcs::traits::{VcsBackend, VcsInfo, VcsType};
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::Terminal;
@@ -333,6 +394,10 @@ mod tests {
     }
 
     fn app_with(position: FileListPosition) -> App {
+        app_with_files(position, &["a.rs", "b.rs", "c.rs"])
+    }
+
+    fn app_with_files(position: FileListPosition, files: &[&str]) -> App {
         let vcs_info = VcsInfo {
             root_path: PathBuf::from("/tmp"),
             head_commit: "head".into(),
@@ -351,7 +416,7 @@ mod tests {
             crate::theme::Theme::dark(),
             None,
             false,
-            ["a.rs", "b.rs", "c.rs"].iter().map(|p| file(p)).collect(),
+            files.iter().map(|p| file(p)).collect(),
             session,
             DiffSource::WorkingTree,
             InputMode::Normal,
@@ -367,12 +432,40 @@ mod tests {
     }
 
     fn draw(app: &mut App) -> Buffer {
-        let backend = TestBackend::new(100, 24);
+        draw_sized(app, 100, 24)
+    }
+
+    fn draw_sized(app: &mut App, width: u16, height: u16) -> Buffer {
+        let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
             .draw(|frame| crate::ui::render(frame, app))
             .expect("draw frame");
         terminal.backend().buffer().clone()
+    }
+
+    fn add_file_comment(app: &mut App, path: &str, text: &str) {
+        app.session
+            .files
+            .get_mut(&std::path::PathBuf::from(path))
+            .expect("file registered in the session")
+            .file_comments
+            .push(Comment::new(
+                text.to_string(),
+                CommentType::from_id("note"),
+                None,
+            ));
+        app.rebuild_annotations();
+    }
+
+    fn paths(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("{i}.rs")).collect()
+    }
+
+    fn app_with_n_files(n: usize, position: FileListPosition) -> App {
+        let names = paths(n);
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        app_with_files(position, &refs)
     }
 
     fn column_of(buffer: &Buffer, needle: &str) -> u16 {
@@ -439,7 +532,11 @@ mod tests {
 
     #[test]
     fn hidden_file_list_gives_the_diff_full_width_on_either_side() {
-        for position in [FileListPosition::Left, FileListPosition::Right] {
+        for position in [
+            FileListPosition::Left,
+            FileListPosition::Right,
+            FileListPosition::Top,
+        ] {
             let mut app = app_with(position);
             draw(&mut app);
             assert!(app.file_list_inner_area.is_some(), "{position:?}");
@@ -492,6 +589,255 @@ mod tests {
             inner.y + 1,
         );
         assert_eq!(app.file_list_state.selected(), 1);
+    }
+
+    #[test]
+    fn apply_file_list_position_config_sets_each_valid_value() {
+        for (value, expected) in [
+            ("left", FileListPosition::Left),
+            ("right", FileListPosition::Right),
+            ("top", FileListPosition::Top),
+        ] {
+            let mut app = app_with(FileListPosition::default());
+            app.apply_file_list_position_config(Some(value));
+            assert_eq!(app.file_list_position, expected, "{value}");
+            assert_eq!(FileListPosition::from_config(value), Some(expected));
+        }
+        let mut app = app_with(FileListPosition::Right);
+        app.apply_file_list_position_config(Some("bottom"));
+        assert_eq!(app.file_list_position, FileListPosition::Right);
+        app.apply_file_list_position_config(None);
+        assert_eq!(app.file_list_position, FileListPosition::Right);
+        assert_eq!(FileListPosition::from_config("bottom"), None);
+        assert!(FileListPosition::Left.hides_file_list_when_narrow());
+        assert!(FileListPosition::Right.hides_file_list_when_narrow());
+        assert!(!FileListPosition::Top.hides_file_list_when_narrow());
+    }
+
+    #[test]
+    fn file_list_renders_above_the_diff_when_configured_top() {
+        for mode in [DiffViewMode::Unified, DiffViewMode::SideBySide] {
+            let mut app = app_with(FileListPosition::Top);
+            app.diff_view_mode = mode;
+            let buffer = draw(&mut app);
+
+            let files = app.file_list_area.expect("file list drawn");
+            let diff = app.diff_area.expect("diff drawn");
+            assert_eq!(files.x, 0, "{mode:?}");
+            assert_eq!(diff.x, 0, "{mode:?}");
+            assert_eq!(files.width, 100, "{mode:?}");
+            assert_eq!(diff.width, 100, "{mode:?}");
+            assert_eq!(files.y, 1, "{mode:?}");
+            assert_eq!(files.bottom(), diff.y, "{mode:?}");
+            assert_eq!(diff.bottom(), 23, "{mode:?}");
+            // 3 files + 2 borders, under the 40% cap of 22 content rows.
+            assert_eq!(files.height, 5, "{mode:?}");
+            assert!(column_of(&buffer, "Files") < 10, "{mode:?}");
+            assert!(
+                find_row(&buffer, "Files") < diff.y,
+                "{mode:?}: file list title is above the diff pane"
+            );
+        }
+    }
+
+    fn find_row(buffer: &Buffer, needle: &str) -> u16 {
+        for y in 0..buffer.area.height {
+            let row: String = (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol().to_string())
+                .collect();
+            if row.contains(needle) {
+                return y;
+            }
+        }
+        panic!("{needle:?} not rendered");
+    }
+
+    #[test]
+    fn top_file_list_is_sized_to_content_below_the_height_cap() {
+        // 52 rows → header + footer leave 50 of content; 40% cap is 20.
+        let mut app = app_with_n_files(10, FileListPosition::Top);
+        draw_sized(&mut app, 100, 52);
+        let files = app.file_list_area.expect("file list drawn");
+        assert_eq!(files.height, 12, "10 files + 2 borders, under the cap");
+        assert_eq!(files.width, 100);
+        assert_eq!(app.diff_area.expect("diff drawn").y, files.bottom());
+    }
+
+    #[test]
+    fn top_file_list_height_equals_the_cap_when_content_matches_it() {
+        let mut app = app_with_n_files(18, FileListPosition::Top);
+        draw_sized(&mut app, 100, 52);
+        assert_eq!(
+            app.file_list_area.expect("file list drawn").height,
+            20,
+            "18 files + 2 borders equals the 40% cap of 50 content rows"
+        );
+    }
+
+    #[test]
+    fn top_file_list_height_is_capped_just_beyond_the_limit() {
+        let mut app = app_with_n_files(19, FileListPosition::Top);
+        draw_sized(&mut app, 100, 52);
+        assert_eq!(
+            app.file_list_area.expect("file list drawn").height,
+            20,
+            "19 files + 2 borders exceeds the cap by one row"
+        );
+    }
+
+    #[test]
+    fn top_file_list_uses_the_full_cap_at_the_limit_and_not_a_fifth() {
+        // 20% of 50 is 10; 40% is 20. Content of 18 files needs 20, so a
+        // leftover 20% cap would clip it.
+        let mut app = app_with_n_files(18, FileListPosition::Top);
+        draw_sized(&mut app, 100, 52);
+        let height = app.file_list_area.expect("file list drawn").height;
+        assert_eq!(height, 20);
+        assert_ne!(height, 10);
+    }
+
+    #[test]
+    fn top_layout_does_not_panic_on_tiny_terminals() {
+        for (width, height) in [(100, 52), (10, 5), (10, 4), (8, 2), (1, 1)] {
+            let mut app = app_with(FileListPosition::Top);
+            let _ = draw_sized(&mut app, width, height);
+            let files = app.file_list_area.expect("file list area set");
+            assert!(files.height <= height, "{width}x{height}");
+            if let Some(diff) = app.diff_area {
+                assert!(
+                    diff.y >= files.bottom() || files.height == 0,
+                    "{width}x{height}"
+                );
+            }
+
+            let mut with_comments = app_with(FileListPosition::Top);
+            add_file_comment(&mut with_comments, "a.rs", "note on a");
+            let _ = draw_sized(&mut with_comments, width, height);
+        }
+    }
+
+    #[test]
+    fn comment_navigator_sits_below_the_top_file_list_at_full_width() {
+        let mut app = app_with(FileListPosition::Top);
+        add_file_comment(&mut app, "a.rs", "note on a");
+        draw(&mut app);
+
+        let files = app.file_list_area.expect("file list drawn");
+        let comments = app.comment_navigator_area.expect("navigator drawn");
+        let diff = app.diff_area.expect("diff drawn");
+        assert_eq!(files.x, 0);
+        assert_eq!(comments.x, 0);
+        assert_eq!(diff.x, 0);
+        assert_eq!(files.width, 100);
+        assert_eq!(comments.width, 100);
+        assert_eq!(diff.width, 100);
+        assert_eq!(files.bottom(), comments.y);
+        assert_eq!(comments.bottom(), diff.y);
+        assert!(comments.height >= 4);
+        assert!(comments.height <= 12);
+    }
+
+    #[test]
+    fn mouse_targets_follow_the_file_list_on_top() {
+        let mut app = app_with(FileListPosition::Top);
+        add_file_comment(&mut app, "a.rs", "note on a");
+        draw(&mut app);
+        let files = app.file_list_area.expect("file list drawn");
+        let comments = app.comment_navigator_area.expect("navigator drawn");
+        let diff = app.diff_area.expect("diff drawn");
+        assert_eq!(files.width, 100, "top list spans the pane");
+        assert_eq!(files.bottom(), comments.y);
+        assert_eq!(comments.bottom(), diff.y);
+
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            files.x + 1,
+            files.y,
+        );
+        assert_eq!(app.focused_panel, FocusedPanel::FileList);
+
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            comments.x + 1,
+            comments.y,
+        );
+        assert_eq!(app.focused_panel, FocusedPanel::Comments);
+
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            diff.x + 1,
+            diff.y,
+        );
+        assert_eq!(app.focused_panel, FocusedPanel::Diff);
+
+        let inner = app.file_list_inner_area.expect("file list inner drawn");
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            inner.x + 1,
+            inner.y + 1,
+        );
+        assert_eq!(app.file_list_state.selected(), 1);
+    }
+
+    #[test]
+    fn toggling_the_top_file_list_clears_and_restores_its_hit_area() {
+        let mut app = app_with(FileListPosition::Top);
+        draw(&mut app);
+        let files = app.file_list_area.expect("file list drawn");
+        assert!(files.height > 0);
+        assert_eq!(files.width, 100);
+        assert_eq!(files.y, 1);
+
+        app.toggle_file_list();
+        draw(&mut app);
+        assert_eq!(app.file_list_area, None);
+        assert_eq!(app.file_list_inner_area, None);
+        assert_eq!(app.comment_navigator_area, None);
+        assert_eq!(app.diff_area, Some(Rect::new(0, 1, 100, 22)));
+
+        app.toggle_file_list();
+        draw(&mut app);
+        let restored = app.file_list_area.expect("file list restored");
+        assert_eq!(restored, files);
+        assert_eq!(restored.width, 100);
+        assert_eq!(app.focused_panel, FocusedPanel::Diff);
+    }
+
+    #[test]
+    fn stacked_leader_walk_uses_comments_when_they_exist() {
+        let mut app = app_with(FileListPosition::Top);
+        add_file_comment(&mut app, "a.rs", "note on a");
+        app.focused_panel = FocusedPanel::Diff;
+
+        app.focus_pane_up();
+        assert_eq!(app.focused_panel, FocusedPanel::Comments);
+        app.focus_pane_up();
+        assert_eq!(app.focused_panel, FocusedPanel::FileList);
+        app.focus_pane_down();
+        assert_eq!(app.focused_panel, FocusedPanel::Comments);
+        app.focus_pane_down();
+        assert_eq!(app.focused_panel, FocusedPanel::Diff);
+    }
+
+    #[test]
+    fn top_layout_hides_the_navigator_when_the_terminal_is_too_short() {
+        let mut app = app_with(FileListPosition::Top);
+        add_file_comment(&mut app, "a.rs", "note on a");
+        // 7 rows: header + footer leave 5 of content; 40% cap is 2, remaining 3
+        // is below the navigator's 4-row minimum.
+        draw_sized(&mut app, 40, 7);
+        let files = app.file_list_area.expect("file list drawn");
+        assert_eq!(files.width, 40, "short top list still spans the pane");
+        assert_eq!(files.x, 0);
+        assert_eq!(app.comment_navigator_area, None);
+        let diff = app.diff_area.expect("diff drawn");
+        assert_eq!(diff.x, 0);
+        assert_eq!(diff.width, 40);
+        assert!(diff.y >= files.bottom());
     }
 
     // ---- Empty staged/unstaged reviews and rows ----

@@ -297,6 +297,65 @@ fn leader_walk_on_the_right_skips_a_hidden_file_list() {
 }
 
 #[test]
+fn leader_h_and_l_stay_in_the_diff_when_the_file_list_is_on_top() {
+    let mut app = build_app();
+    app.file_list_position = FileListPosition::Top;
+    app.diff_view_mode = DiffViewMode::Unified;
+    app.show_file_list = true;
+    app.focused_panel = FocusedPanel::Diff;
+
+    app.focus_pane_left();
+    assert_eq!(app.focused_panel, FocusedPanel::Diff);
+    app.focus_pane_right();
+    assert_eq!(app.focused_panel, FocusedPanel::Diff);
+
+    app.focused_panel = FocusedPanel::FileList;
+    app.focus_pane_left();
+    assert_eq!(app.focused_panel, FocusedPanel::FileList);
+    app.focus_pane_right();
+    assert_eq!(app.focused_panel, FocusedPanel::FileList);
+}
+
+#[test]
+fn leader_walk_steps_side_by_side_columns_when_the_file_list_is_on_top() {
+    let mut app = build_app();
+    app.file_list_position = FileListPosition::Top;
+    app.diff_view_mode = DiffViewMode::SideBySide;
+    app.show_file_list = true;
+    app.focused_panel = FocusedPanel::Diff;
+    app.cursor_side = LineSide::New;
+
+    app.focus_pane_left();
+    assert_eq!(app.focused_panel, FocusedPanel::Diff);
+    assert_eq!(app.cursor_side, LineSide::Old);
+
+    app.focus_pane_left();
+    assert_eq!(app.focused_panel, FocusedPanel::Diff);
+    assert_eq!(app.cursor_side, LineSide::Old);
+
+    app.focus_pane_right();
+    assert_eq!(app.focused_panel, FocusedPanel::Diff);
+    assert_eq!(app.cursor_side, LineSide::New);
+}
+
+#[test]
+fn leader_j_and_k_walk_the_stacked_panes() {
+    let mut app = build_app();
+    app.file_list_position = FileListPosition::Top;
+    app.show_file_list = true;
+    app.focused_panel = FocusedPanel::Diff;
+
+    app.focus_pane_up();
+    assert_eq!(app.focused_panel, FocusedPanel::FileList);
+
+    app.focus_pane_down();
+    assert_eq!(app.focused_panel, FocusedPanel::Diff);
+
+    app.focus_pane_down();
+    assert_eq!(app.focused_panel, FocusedPanel::Diff);
+}
+
+#[test]
 fn horizontal_keys_scroll_in_unified_and_leave_side_unchanged() {
     let mut app = build_app();
     app.diff_view_mode = DiffViewMode::Unified;
